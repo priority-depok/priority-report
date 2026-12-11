@@ -2,6 +2,10 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
 export async function middleware(request: NextRequest) {
+    // Jangan panggil auth network roundtrip hanya untuk background prefetch Link
+  if (request.headers.get('next-router-prefetch') || request.headers.get('purpose') === 'prefetch') {
+    return NextResponse.next();
+  }
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(

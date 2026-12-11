@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { UlasanModal } from '@/components/UlasanModal';
@@ -24,6 +24,8 @@ import {
   ArrowUpDown,
   MapPin,
   Award,
+  FileText,
+  Calendar,
 } from 'lucide-react';
 
 interface SiswaItem {
@@ -129,6 +131,12 @@ export function KonsultasiClient({
   materiUjian: { id: string; nama_materi: string }[];
 }) {
   const supabase = createClient();
+
+  // Client-side cache agar perpindahan kampus & sekdin instan tanpa query ulang
+  type PtnCacheEntry = { prodis: any[]; mandiris: any[] };
+  const ptnCacheRef = useRef(new Map<string, PtnCacheEntry>());
+  const sekdinCacheRef = useRef(new Map<string, any[]>());
+
   const [selectedSiswaId, setSelectedSiswaId] = useState<number>(
     initialSiswaId || siswaList[0]?.id || 0
   );
@@ -139,6 +147,7 @@ export function KonsultasiClient({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
   // Data siswa aktif
+  const [loadingStudent, setLoadingStudent] = useState(false);
   const [lastUTBK, setLastUTBK] = useState<Record<string, number> | null>(null);
   const [lastUTBKPaket, setLastUTBKPaket] = useState<string>('');
   const [lastSKD, setLastSKD] = useState<Record<string, number> | null>(null);
@@ -150,7 +159,8 @@ export function KonsultasiClient({
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
-  // Selector Kampus & Prodi
+  // Selector Kampus & Prodi (On-Demand + Cached)
+  const [loadingOptions, setLoadingOptions] = useState(false);
   const [selectedPtnId, setSelectedPtnId] = useState<string>('');
   const [ptnProdiOptions, setPtnProdiOptions] = useState<any[]>([]);
   const [selectedProdiId, setSelectedProdiId] = useState<string>('');
@@ -174,6 +184,12 @@ export function KonsultasiClient({
     [materiUjian]
   );
 
+  const activeJadwal = useMemo(() => {
+    const key = activeTab === 'snbp' ? 'SNBP' : activeTab === 'snbt' ? 'SNBT' : activeTab === 'sekdin' ? 'SEKDIN' : null;
+    if (!key) return null;
+    return jadwalList.find((j) => j.jalur === key) || null;
+  }, [jadwalList, activeTab]);
+
   function toggleExpand(id: string) {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
@@ -192,199 +208,263 @@ export function KonsultasiClient({
     if (!selectedSiswaId) return;
     setSaveMsg(null);
     setExpandedIds({});
+    setLoadingStudent(true);
+
+    let cancelled = false;
 
     async function loadStudentContext() {
-      const { data: toRows } = await supabase
-        .from('riwayat_to')
-        .select('jenis_to, paket_to, skor, tanggal_to')
-        .eq('id_siswa', selectedSiswaId)
-        .order('tanggal_to', { ascending: false });
+      try {
+        const [{ data: toRows }, { data: sesi }] = await Promise.all([
+          supabase
+            .from('riwayat_to')
+            .select('jenis_to, paket_to, skor, tanggal_to')
+            .eq('id_siswa', selectedSiswaId)
+            .order('tanggal_to', { ascending: false }),
+          supabase
+            .from('konsultasi_sesi')
+            .select('id, catatan_umum')
+            .eq('siswa_id', selectedSiswaId)
+            .order('updated_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        ]);
 
-      const utbk = (toRows || []).find((r) => r.jenis_to === 'UTBK' && r.skor);
-      const skd = (toRows || []).find((r) => r.jenis_to === 'SKD' && r.skor);
-      setLastUTBK((utbk?.skor as Record<string, number>) || null);
-      setLastUTBKPaket(utbk?.paket_to || '');
-      setLastSKD((skd?.skor as Record<string, number>) || null);
-      setLastSKDPaket(skd?.paket_to || '');
+        if (cancelled) return;
 
-      const { data: sesi } = await supabase
-        .from('konsultasi_sesi')
-        .select('id, catatan_umum')
-        .eq('siswa_id', selectedSiswaId)
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        const utbk = (toRows || []).find((r) => r.jenis_to === 'UTBK' && r.skor);
+        const skd = (toRows || []).find((r) => r.jenis_to === 'SKD' && r.skor);
+        setLastUTBK((utbk?.skor as Record<string, number>) || null);
+        setLastUTBKPaket(utbk?.paket_to || '');
+        setLastSKD((skd?.skor as Record<string, number>) || null);
+        setLastSKDPaket(skd?.paket_to || '');
 
-      if (!sesi) {
-        setSesiId(null);
-        setCatatanUmum('');
-        setChoices([]);
-        return;
+        if (!sesi) {
+          setSesiId(null);
+          setCatatanUmum('');
+          setChoices([]);
+          return;
+        }
+
+        setSesiId(sesi.id);
+        setCatatanUmum(sesi.catatan_umum || '');
+
+        const { data: savedRows } = await supabase
+          .from('konsultasi_pilihan')
+          .select(`
+            id, jalur, catatan_pilihan, ptn_prodi_id, mandiri_jalur_id, sekdin_prodi_id,
+            ptn_prodi (
+              id, nama_prodi, jenjang,
+              ptn_rows ( nama, akronim, logo_link, kota, provinsi, jenis_ptn ),
+              rumpun_jurusan ( id, jurusan, justifikasi, mapel_pendukung_snbp_merdeka, mapel_pendukung_snbp_k13, subtes_prioritas_snbt ),
+              prodi_snbp_kuota ( portofolio, peminat_2025, kuota_2026 ),
+              prodi_snbt_kuota ( portofolio, peminat_2021, peminat_2022, peminat_2023, peminat_2024, peminat_2025, kuota_2021, kuota_2022, kuota_2023, kuota_2024, kuota_2025, kuota_2026 ),
+              prodi_snbt_skor ( pu, ppu, pbm, pk, lbi_saintek, lbi_soshum, lbe, pm, average )
+            ),
+            ptn_mandiri_rows ( *, ptn_rows ( nama, akronim, logo_link, kota, provinsi, jenis_ptn ) ),
+            sekdin_prodi (
+              id, nama_prodi, jenjang, jenis_formasi, lokasi_formasi, catatan_khusus,
+              sekdin_rows ( nama, akronim, instansi, logo_link, persyaratan, seleksi_lanjutan ),
+              prodi_skd_kuota_skor ( kuota_formasi, kuota_lanjutan, peserta, nilai_max, nilai_min )
+            )
+          `)
+          .eq('sesi_id', sesi.id)
+          .order('prioritas');
+
+        if (cancelled) return;
+
+        const hydrated: SavedChoice[] = (savedRows || []).map((row: any) => {
+          if (row.jalur === 'mandiri' && row.ptn_mandiri_rows) {
+            const m = row.ptn_mandiri_rows;
+            return {
+              localId: row.id,
+              jalur: 'mandiri',
+              mandiri_jalur_id: m.id,
+              catatan_pilihan: row.catatan_pilihan || '',
+              kampusNama: m.ptn_rows?.akronim || m.ptn_rows?.nama || '-',
+              kampusFull: m.ptn_rows?.nama || '-',
+              logoLink: m.ptn_rows?.logo_link || null,
+              kota: m.ptn_rows?.kota || null,
+              provinsi: m.ptn_rows?.provinsi || null,
+              jenisPtn: m.ptn_rows?.jenis_ptn || null,
+              prodiNama: m.nama_jalur,
+              mandiriDetail: m,
+            };
+          }
+          if (row.jalur === 'sekdin' && row.sekdin_prodi) {
+            const sp = row.sekdin_prodi;
+            return {
+              localId: row.id,
+              jalur: 'sekdin',
+              sekdin_prodi_id: sp.id,
+              catatan_pilihan: row.catatan_pilihan || '',
+              kampusNama: sp.sekdin_rows?.akronim || sp.sekdin_rows?.nama || '-',
+              kampusFull: sp.sekdin_rows?.nama || '-',
+              logoLink: sp.sekdin_rows?.logo_link || null,
+              kota: sp.lokasi_formasi || null,
+              prodiNama: sp.nama_prodi,
+              jenjang: sp.jenjang,
+              sekdinDetail: {
+                ...sp,
+                kuotaSkor: Array.isArray(sp.prodi_skd_kuota_skor)
+                  ? sp.prodi_skd_kuota_skor[0]
+                  : sp.prodi_skd_kuota_skor,
+              },
+              sekdinInstansi: sp.sekdin_rows,
+            };
+          }
+          const p = row.ptn_prodi;
+          const rj = p?.rumpun_jurusan;
+          const snbpK = Array.isArray(p?.prodi_snbp_kuota)
+            ? p.prodi_snbp_kuota[0]
+            : p?.prodi_snbp_kuota;
+          const snbtK = Array.isArray(p?.prodi_snbt_kuota)
+            ? p.prodi_snbt_kuota[0]
+            : p?.prodi_snbt_kuota;
+          const snbtS = Array.isArray(p?.prodi_snbt_skor)
+            ? p.prodi_snbt_skor[0]
+            : p?.prodi_snbt_skor;
+          return {
+            localId: row.id,
+            jalur: row.jalur,
+            ptn_prodi_id: p?.id,
+            catatan_pilihan: row.catatan_pilihan || '',
+            kampusNama: p?.ptn_rows?.akronim || p?.ptn_rows?.nama || '-',
+            kampusFull: p?.ptn_rows?.nama || '-',
+            logoLink: p?.ptn_rows?.logo_link || null,
+            kota: p?.ptn_rows?.kota || null,
+            provinsi: p?.ptn_rows?.provinsi || null,
+            jenisPtn: p?.ptn_rows?.jenis_ptn || null,
+            prodiNama: p?.nama_prodi || '-',
+            jenjang: p?.jenjang,
+            rumpunId: rj?.id || null,
+            jurusanNama: rj?.jurusan || p?.nama_prodi,
+            justifikasi: rj?.justifikasi || null,
+            mapelMerdeka: Array.isArray(rj?.mapel_pendukung_snbp_merdeka)
+              ? rj.mapel_pendukung_snbp_merdeka
+              : [],
+            mapelK13: rj?.mapel_pendukung_snbp_k13 || null,
+            subtesPrioritas: Array.isArray(rj?.subtes_prioritas_snbt)
+              ? rj.subtes_prioritas_snbt
+              : [],
+            portofolio: row.jalur === 'snbp' ? snbpK?.portofolio : snbtK?.portofolio,
+            kuota2026: row.jalur === 'snbp' ? snbpK?.kuota_2026 : snbtK?.kuota_2026,
+            peminat2025: row.jalur === 'snbp' ? snbpK?.peminat_2025 : snbtK?.peminat_2025,
+            snbtKuota: snbtK,
+            snbtSkor: snbtS,
+          };
+        });
+
+        setChoices(hydrated);
+      } finally {
+        if (!cancelled) setLoadingStudent(false);
       }
-
-      setSesiId(sesi.id);
-      setCatatanUmum(sesi.catatan_umum || '');
-
-      const { data: savedRows } = await supabase
-        .from('konsultasi_pilihan')
-        .select(`
-          id, jalur, catatan_pilihan, ptn_prodi_id, mandiri_jalur_id, sekdin_prodi_id,
-          ptn_prodi (
-            id, nama_prodi, jenjang,
-            ptn_rows ( nama, akronim, logo_link, kota, provinsi, jenis_ptn ),
-            rumpun_jurusan ( id, jurusan, justifikasi, mapel_pendukung_snbp_merdeka, mapel_pendukung_snbp_k13, subtes_prioritas_snbt ),
-            prodi_snbp_kuota ( portofolio, peminat_2025, kuota_2026 ),
-            prodi_snbt_kuota ( portofolio, peminat_2021, peminat_2022, peminat_2023, peminat_2024, peminat_2025, kuota_2021, kuota_2022, kuota_2023, kuota_2024, kuota_2025, kuota_2026 ),
-            prodi_snbt_skor ( pu, ppu, pbm, pk, lbi_saintek, lbi_soshum, lbe, pm, average )
-          ),
-          ptn_mandiri_rows ( *, ptn_rows ( nama, akronim, logo_link, kota, provinsi, jenis_ptn ) ),
-          sekdin_prodi (
-            id, nama_prodi, jenjang, jenis_formasi, lokasi_formasi, catatan_khusus,
-            sekdin_rows ( nama, akronim, instansi, logo_link, persyaratan, seleksi_lanjutan ),
-            prodi_skd_kuota_skor ( kuota_formasi, kuota_lanjutan, peserta, nilai_max, nilai_min )
-          )
-        `)
-        .eq('sesi_id', sesi.id)
-        .order('prioritas');
-
-      const hydrated: SavedChoice[] = (savedRows || []).map((row: any) => {
-        if (row.jalur === 'mandiri' && row.ptn_mandiri_rows) {
-          const m = row.ptn_mandiri_rows;
-          return {
-            localId: row.id,
-            jalur: 'mandiri',
-            mandiri_jalur_id: m.id,
-            catatan_pilihan: row.catatan_pilihan || '',
-            kampusNama: m.ptn_rows?.akronim || m.ptn_rows?.nama || '-',
-            kampusFull: m.ptn_rows?.nama || '-',
-            logoLink: m.ptn_rows?.logo_link || null,
-            kota: m.ptn_rows?.kota || null,
-            provinsi: m.ptn_rows?.provinsi || null,
-            jenisPtn: m.ptn_rows?.jenis_ptn || null,
-            prodiNama: m.nama_jalur,
-            mandiriDetail: m,
-          };
-        }
-        if (row.jalur === 'sekdin' && row.sekdin_prodi) {
-          const sp = row.sekdin_prodi;
-          return {
-            localId: row.id,
-            jalur: 'sekdin',
-            sekdin_prodi_id: sp.id,
-            catatan_pilihan: row.catatan_pilihan || '',
-            kampusNama: sp.sekdin_rows?.akronim || sp.sekdin_rows?.nama || '-',
-            kampusFull: sp.sekdin_rows?.nama || '-',
-            logoLink: sp.sekdin_rows?.logo_link || null,
-            kota: sp.lokasi_formasi || null,
-            prodiNama: sp.nama_prodi,
-            jenjang: sp.jenjang,
-            sekdinDetail: {
-              ...sp,
-              kuotaSkor: Array.isArray(sp.prodi_skd_kuota_skor)
-                ? sp.prodi_skd_kuota_skor[0]
-                : sp.prodi_skd_kuota_skor,
-            },
-            sekdinInstansi: sp.sekdin_rows,
-          };
-        }
-        const p = row.ptn_prodi;
-        const rj = p?.rumpun_jurusan;
-        const snbpK = Array.isArray(p?.prodi_snbp_kuota)
-          ? p.prodi_snbp_kuota[0]
-          : p?.prodi_snbp_kuota;
-        const snbtK = Array.isArray(p?.prodi_snbt_kuota)
-          ? p.prodi_snbt_kuota[0]
-          : p?.prodi_snbt_kuota;
-        const snbtS = Array.isArray(p?.prodi_snbt_skor)
-          ? p.prodi_snbt_skor[0]
-          : p?.prodi_snbt_skor;
-        return {
-          localId: row.id,
-          jalur: row.jalur,
-          ptn_prodi_id: p?.id,
-          catatan_pilihan: row.catatan_pilihan || '',
-          kampusNama: p?.ptn_rows?.akronim || p?.ptn_rows?.nama || '-',
-          kampusFull: p?.ptn_rows?.nama || '-',
-          logoLink: p?.ptn_rows?.logo_link || null,
-          kota: p?.ptn_rows?.kota || null,
-          provinsi: p?.ptn_rows?.provinsi || null,
-          jenisPtn: p?.ptn_rows?.jenis_ptn || null,
-          prodiNama: p?.nama_prodi || '-',
-          jenjang: p?.jenjang,
-          rumpunId: rj?.id || null,
-          jurusanNama: rj?.jurusan || p?.nama_prodi,
-          justifikasi: rj?.justifikasi || null,
-          mapelMerdeka: Array.isArray(rj?.mapel_pendukung_snbp_merdeka)
-            ? rj.mapel_pendukung_snbp_merdeka
-            : [],
-          mapelK13: rj?.mapel_pendukung_snbp_k13 || null,
-          subtesPrioritas: Array.isArray(rj?.subtes_prioritas_snbt)
-            ? rj.subtes_prioritas_snbt
-            : [],
-          portofolio: row.jalur === 'snbp' ? snbpK?.portofolio : snbtK?.portofolio,
-          kuota2026: row.jalur === 'snbp' ? snbpK?.kuota_2026 : snbtK?.kuota_2026,
-          peminat2025: row.jalur === 'snbp' ? snbpK?.peminat_2025 : snbtK?.peminat_2025,
-          snbtKuota: snbtK,
-          snbtSkor: snbtS,
-        };
-      });
-
-      setChoices(hydrated);
     }
 
     loadStudentContext();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedSiswaId]);
 
-  // 2. Load Prodi / Mandiri saat PTN dipilih
+  // 2. Load Prodi / Mandiri saat PTN dipilih (dengan Client-Side Cache)
   useEffect(() => {
     if (!selectedPtnId) {
       setPtnProdiOptions([]);
       setMandiriOptions([]);
       return;
     }
-    async function loadPtnData() {
-      const [{ data: prodis }, { data: mandiris }] = await Promise.all([
-        supabase
-          .from('ptn_prodi')
-          .select(`
-            id, nama_prodi, jenjang,
-            rumpun_jurusan ( id, jurusan, justifikasi, mapel_pendukung_snbp_merdeka, mapel_pendukung_snbp_k13, subtes_prioritas_snbt ),
-            prodi_snbp_kuota ( portofolio, peminat_2025, kuota_2026 ),
-            prodi_snbt_kuota ( portofolio, peminat_2021, peminat_2022, peminat_2023, peminat_2024, peminat_2025, kuota_2021, kuota_2022, kuota_2023, kuota_2024, kuota_2025, kuota_2026 ),
-            prodi_snbt_skor ( pu, ppu, pbm, pk, lbi_saintek, lbi_soshum, lbe, pm, average )
-          `)
-          .eq('kampus_id', selectedPtnId)
-          .order('nama_prodi'),
-        supabase
-          .from('ptn_mandiri_rows')
-          .select('*')
-          .eq('kampus_id', selectedPtnId)
-          .order('nama_jalur'),
-      ]);
-      setPtnProdiOptions(prodis || []);
-      setMandiriOptions(mandiris || []);
+
+    const cached = ptnCacheRef.current.get(selectedPtnId);
+    if (cached) {
+      setPtnProdiOptions(cached.prodis);
+      setMandiriOptions(cached.mandiris);
       setSelectedProdiId('');
       setSelectedMandiriId('');
+      return;
     }
+
+    let cancelled = false;
+    setLoadingOptions(true);
+
+    async function loadPtnData() {
+      try {
+        const [{ data: prodis }, { data: mandiris }] = await Promise.all([
+          supabase
+            .from('ptn_prodi')
+            .select(`
+              id, nama_prodi, jenjang,
+              rumpun_jurusan ( id, jurusan, justifikasi, mapel_pendukung_snbp_merdeka, mapel_pendukung_snbp_k13, subtes_prioritas_snbt ),
+              prodi_snbp_kuota ( portofolio, peminat_2025, kuota_2026 ),
+              prodi_snbt_kuota ( portofolio, peminat_2021, peminat_2022, peminat_2023, peminat_2024, peminat_2025, kuota_2021, kuota_2022, kuota_2023, kuota_2024, kuota_2025, kuota_2026 ),
+              prodi_snbt_skor ( pu, ppu, pbm, pk, lbi_saintek, lbi_soshum, lbe, pm, average )
+            `)
+            .eq('kampus_id', selectedPtnId)
+            .order('nama_prodi'),
+          supabase
+            .from('ptn_mandiri_rows')
+            .select('*')
+            .eq('kampus_id', selectedPtnId)
+            .order('nama_jalur'),
+        ]);
+
+        if (cancelled) return;
+        const pList = prodis || [];
+        const mList = mandiris || [];
+        ptnCacheRef.current.set(selectedPtnId, { prodis: pList, mandiris: mList });
+        setPtnProdiOptions(pList);
+        setMandiriOptions(mList);
+        setSelectedProdiId('');
+        setSelectedMandiriId('');
+      } finally {
+        if (!cancelled) setLoadingOptions(false);
+      }
+    }
+
     loadPtnData();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedPtnId]);
 
-  // 3. Load Prodi Sekdin saat Instansi dipilih
+  // 3. Load Prodi Sekdin saat Instansi dipilih (dengan Client-Side Cache)
   useEffect(() => {
     if (!selectedSekdinId) {
       setSekdinProdiOptions([]);
       return;
     }
-    async function loadSekdinProdi() {
-      const { data } = await supabase
-        .from('sekdin_prodi')
-        .select('*, prodi_skd_kuota_skor(*)')
-        .eq('kampus_id', selectedSekdinId)
-        .order('nama_prodi');
-      setSekdinProdiOptions(data || []);
+
+    const cached = sekdinCacheRef.current.get(selectedSekdinId);
+    if (cached) {
+      setSekdinProdiOptions(cached);
       setSelectedSekdinProdiId('');
+      return;
     }
+
+    let cancelled = false;
+    setLoadingOptions(true);
+
+    async function loadSekdinProdi() {
+      try {
+        const { data } = await supabase
+          .from('sekdin_prodi')
+          .select('*, prodi_skd_kuota_skor(*)')
+          .eq('kampus_id', selectedSekdinId)
+          .order('nama_prodi');
+
+        if (cancelled) return;
+        const list = data || [];
+        sekdinCacheRef.current.set(selectedSekdinId, list);
+        setSekdinProdiOptions(list);
+        setSelectedSekdinProdiId('');
+      } finally {
+        if (!cancelled) setLoadingOptions(false);
+      }
+    }
+
     loadSekdinProdi();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedSekdinId]);
 
   function handleAddChoice() {
@@ -656,17 +736,20 @@ export function KonsultasiClient({
               {[c.kota, c.provinsi].filter(Boolean).join(', ') || 'Lokasi tidak tersedia'}
             </span>
             <span>
-              • Jenis PTN: <strong className="capitalize text-[var(--ink)]">{c.jenisPtn || '-'}</strong>
+              • Jenis PTN:{' '}
+              <strong className="capitalize text-[var(--ink)]">{c.jenisPtn || '-'}</strong>
             </span>
             <span>
-              • Portofolio: <strong className="text-[var(--ink)]">{c.portofolio || 'Tidak Ada'}</strong>
+              • Portofolio:{' '}
+              <strong className="text-[var(--ink)]">{c.portofolio || 'Tidak Ada'}</strong>
             </span>
           </div>
 
           {c.jalur === 'snbp' && (
             <div className="space-y-2">
               <p className="text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
-                Mapel Pendukung SNBP (Kurikulum {activeSiswa?.kurikulum === 'k13' ? 'K13' : 'Merdeka'})
+                Mapel Pendukung SNBP (Kurikulum{' '}
+                {activeSiswa?.kurikulum === 'k13' ? 'K13' : 'Merdeka'})
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {(c.mapelMerdeka || []).map((m, i) => (
@@ -760,7 +843,8 @@ export function KonsultasiClient({
               • Skema: <strong className="text-[var(--ink)]">{m?.skema || '-'}</strong>
             </span>
             <span>
-              • Ujian 1: <strong className="tabular-nums text-[var(--ink)]">{m?.ujian1_start || '-'}</strong>
+              • Ujian 1:{' '}
+              <strong className="tabular-nums text-[var(--ink)]">{m?.ujian1_start || '-'}</strong>
             </span>
           </div>
           {materiNames.length > 0 && (
@@ -777,7 +861,9 @@ export function KonsultasiClient({
             </div>
           )}
           {m?.syarat && (
-            <p className="whitespace-pre-line text-[0.78125rem] text-[var(--ink-soft)]">{m.syarat}</p>
+            <p className="whitespace-pre-line text-[0.78125rem] text-[var(--ink-soft)]">
+              {m.syarat}
+            </p>
           )}
         </div>
       );
@@ -855,6 +941,11 @@ export function KonsultasiClient({
                   {activeSiswa.program} • {activeSiswa.kurikulum === 'k13' ? 'K13' : 'Merdeka'}
                 </span>
               )}
+              {loadingStudent && (
+                <span className="inline-flex items-center gap-1 text-[0.75rem] text-[var(--ink-muted)]">
+                  <Loader2 size={13} className="animate-spin" /> Memuat data siswa...
+                </span>
+              )}
             </div>
           </div>
 
@@ -879,13 +970,14 @@ export function KonsultasiClient({
               style={{ backgroundColor: 'var(--brand-50)', color: 'var(--brand-600)' }}
             >
               <CalendarCheck size={15} />
-              Lanjut Action Plan
+              Action Plan
             </Link>
             <Link
               href={`/report/${selectedSiswaId}?section=konsultasi`}
-              className="flex items-center gap-1.5 rounded-full px-4 py-2 text-[0.8125rem] font-semibold transition"
+              className="flex items-center gap-1.5 rounded-full px-4 py-2 text-[0.8125rem] font-semibold"
               style={{ backgroundColor: 'var(--sage-bg)', color: 'var(--sage-text)' }}
             >
+              <FileText size={15} />
               Export PDF
             </Link>
           </div>
@@ -1008,6 +1100,33 @@ export function KonsultasiClient({
         )}
       </div>
 
+      {/* INFO JADWAL NASIONAL (jika tersedia untuk SNBP / SNBT / SEKDIN) */}
+      {activeJadwal && (
+        <div
+          className="flex flex-wrap items-center gap-3 rounded-[12px] px-4 py-2.5 text-[0.78125rem]"
+          style={{ backgroundColor: 'var(--paper-card)', boxShadow: 'var(--shadow-paper)' }}
+        >
+          <span className="inline-flex items-center gap-1.5 font-bold text-[var(--brand-600)]">
+            <Calendar size={14} /> Jadwal {activeJadwal.jalur} {activeJadwal.tahun}:
+          </span>
+          <span className="tabular-nums text-[var(--ink-soft)]">
+            Daftar: <strong>{activeJadwal.pendaftaran_start || '-'}</strong> s/d{' '}
+            <strong>{activeJadwal.pendaftaran_end || '-'}</strong>
+          </span>
+          {activeJadwal.ujian_start && (
+            <span className="tabular-nums text-[var(--ink-soft)]">
+              • Ujian: <strong>{activeJadwal.ujian_start}</strong> s/d{' '}
+              <strong>{activeJadwal.ujian_end || '-'}</strong>
+            </span>
+          )}
+          {activeJadwal.pengumuman && (
+            <span className="tabular-nums text-[var(--ink-soft)]">
+              • Pengumuman: <strong>{activeJadwal.pengumuman}</strong>
+            </span>
+          )}
+        </div>
+      )}
+
       {/* FORM TAMBAH PILIHAN */}
       {activeTab !== 'rekap' && (
         <div className="paper-card flex flex-wrap items-end gap-3 p-4">
@@ -1033,12 +1152,12 @@ export function KonsultasiClient({
               </div>
               <div className="min-w-[240px] flex-1">
                 <label className="block text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
-                  Program Studi & Formasi
+                  Program Studi & Formasi {loadingOptions ? '(Memuat...)' : ''}
                 </label>
                 <select
                   value={selectedSekdinProdiId}
                   onChange={(e) => setSelectedSekdinProdiId(e.target.value)}
-                  disabled={!selectedSekdinId}
+                  disabled={!selectedSekdinId || loadingOptions}
                   className="mt-1 w-full rounded-[10px] px-3 py-2 text-[0.84375rem] disabled:opacity-50"
                   style={{ backgroundColor: 'var(--paper-tint)' }}
                 >
@@ -1075,12 +1194,12 @@ export function KonsultasiClient({
               {activeTab === 'mandiri' ? (
                 <div className="min-w-[240px] flex-1">
                   <label className="block text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
-                    Pilih Jalur Mandiri
+                    Pilih Jalur Mandiri {loadingOptions ? '(Memuat...)' : ''}
                   </label>
                   <select
                     value={selectedMandiriId}
                     onChange={(e) => setSelectedMandiriId(e.target.value)}
-                    disabled={!selectedPtnId}
+                    disabled={!selectedPtnId || loadingOptions}
                     className="mt-1 w-full rounded-[10px] px-3 py-2 text-[0.84375rem] disabled:opacity-50"
                     style={{ backgroundColor: 'var(--paper-tint)' }}
                   >
@@ -1095,12 +1214,12 @@ export function KonsultasiClient({
               ) : (
                 <div className="min-w-[240px] flex-1">
                   <label className="block text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
-                    Pilih Program Studi
+                    Pilih Program Studi {loadingOptions ? '(Memuat...)' : ''}
                   </label>
                   <select
                     value={selectedProdiId}
                     onChange={(e) => setSelectedProdiId(e.target.value)}
-                    disabled={!selectedPtnId}
+                    disabled={!selectedPtnId || loadingOptions}
                     className="mt-1 w-full rounded-[10px] px-3 py-2 text-[0.84375rem] disabled:opacity-50"
                     style={{ backgroundColor: 'var(--paper-tint)' }}
                   >
@@ -1118,8 +1237,9 @@ export function KonsultasiClient({
 
           <button
             type="button"
+            disabled={loadingOptions}
             onClick={handleAddChoice}
-            className="flex items-center gap-1.5 rounded-full px-5 py-2 text-[0.8125rem] font-semibold text-white"
+            className="flex items-center gap-1.5 rounded-full px-5 py-2 text-[0.8125rem] font-semibold text-white disabled:opacity-50"
             style={{ backgroundColor: 'var(--brand-solid)' }}
           >
             <Plus size={16} />
