@@ -232,3 +232,45 @@ body.mode-serif .numeral-font {
     height: auto !important;
   }
 }
+
+/* ==========================================
+   MOBILE LOCK, OVERFLOW FIX & ANTI AUTO-ZOOM
+   ========================================== */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
+}
+
+/* Cegah dropdown (<select>) & input melebar melebihi lebar kartu/layar */
+select,
+input,
+textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+
+select {
+  width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* Cegah auto-zoom paksa di iOS Safari saat tap input/select (< 640px) */
+@media (max-width: 639px) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Pastikan anak grid/flex tidak memaksa container melebar */
+main,
+.paper-card {
+  max-width: 100%;
+  min-width: 0;
+}

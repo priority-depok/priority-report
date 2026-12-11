@@ -916,7 +916,7 @@ export function KonsultasiClient({
       {/* HEADER: PILIH SISWA + HIGHLIGHT BESAR SKOR UTBK & SKD TERAKHIR */}
       <div className="paper-card space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-[240px] flex-1">
+          <div className="w-full min-w-0 sm:min-w-[220px] flex-1">
             <p className="text-[0.65625rem] font-bold tracking-[0.12em] uppercase text-[var(--ink-muted)]">
               Modul Konsultasi PTN & Kedinasan
             </p>
@@ -1132,7 +1132,7 @@ export function KonsultasiClient({
         <div className="paper-card flex flex-wrap items-end gap-3 p-4">
           {activeTab === 'sekdin' ? (
             <>
-              <div className="min-w-[220px] flex-1">
+              <div className="w-full min-w-0 sm:min-w-[220px] flex-1">
                 <label className="block text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
                   Instansi Sekdin
                 </label>
@@ -1150,7 +1150,7 @@ export function KonsultasiClient({
                   ))}
                 </select>
               </div>
-              <div className="min-w-[240px] flex-1">
+              <div className="w-full min-w-0 sm:min-w-[220px] flex-1">
                 <label className="block text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
                   Program Studi & Formasi {loadingOptions ? '(Memuat...)' : ''}
                 </label>
@@ -1192,7 +1192,7 @@ export function KonsultasiClient({
               </div>
 
               {activeTab === 'mandiri' ? (
-                <div className="min-w-[240px] flex-1">
+                <div className="w-full min-w-0 sm:min-w-[220px] flex-1">
                   <label className="block text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
                     Pilih Jalur Mandiri {loadingOptions ? '(Memuat...)' : ''}
                   </label>
@@ -1212,7 +1212,7 @@ export function KonsultasiClient({
                   </select>
                 </div>
               ) : (
-                <div className="min-w-[240px] flex-1">
+                <div className="w-full min-w-0 sm:min-w-[220px] flex-1">
                   <label className="block text-[0.71875rem] font-bold uppercase text-[var(--ink-muted)]">
                     Pilih Program Studi {loadingOptions ? '(Memuat...)' : ''}
                   </label>

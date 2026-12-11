@@ -635,7 +635,7 @@ export function ActionPlanClient({
     <div className="space-y-5">
       {/* HEADER ATAS: PILIH SISWA + TOMBOL EXPORT / REPORT */}
       <div className="paper-card flex flex-wrap items-center justify-between gap-4 p-5">
-        <div className="min-w-[240px] flex-1">
+        <div className="w-full min-w-0 sm:min-w-[220px] flex-1">
           <p className="text-[0.65625rem] font-bold tracking-[0.12em] uppercase text-[var(--ink-muted)]">
             Penyusunan Rencana & Target Belajar
           </p>
