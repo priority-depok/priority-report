@@ -1,9 +1,28 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import type { SiswaSummary } from '@/app/DashboardClient';
+
+export interface StudentDetailBundle {
+  siswa: {
+    id: number;
+    nama: string;
+    program: string | null;
+    kelas: string | null;
+    kurikulum: string | null;
+    email: string | null;
+    tanggal_masuk: string | null;
+  };
+  capaian: any[];
+  tugas: any[];
+  sikap: any[];
+  catatan: any[];
+  presensi: any[];
+  riwayatTO: any[];
+  soalList: any[];
+}
 
 export interface PortalData {
   ready: boolean;
@@ -17,6 +36,9 @@ export interface PortalData {
   jadwalList: any[];
   materiUjian: { id: string; nama_materi: string }[];
   refreshSiswa: () => Promise<void>;
+  getStudentDetail: (id: number) => StudentDetailBundle | undefined;
+  setStudentDetail: (id: number, data: StudentDetailBundle) => void;
+  invalidateStudentDetail: (id: number) => void;
 }
 
 const PortalContext = createContext<PortalData | null>(null);
@@ -24,6 +46,8 @@ const PortalContext = createContext<PortalData | null>(null);
 export function PortalProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const supabase = createClient();
+
+  const detailCacheRef = useRef(new Map<number, StudentDetailBundle>());
 
   const [ready, setReady] = useState(false);
   const [userId, setUserId] = useState('');
@@ -59,6 +83,18 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     if (data) setSiswaSummary(mapSummary(data));
   }, [supabase]);
 
+  const getStudentDetail = useCallback((id: number) => {
+    return detailCacheRef.current.get(id);
+  }, []);
+
+  const setStudentDetail = useCallback((id: number, data: StudentDetailBundle) => {
+    detailCacheRef.current.set(id, data);
+  }, []);
+
+  const invalidateStudentDetail = useCallback((id: number) => {
+    detailCacheRef.current.delete(id);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -76,7 +112,6 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       setUserId(uid);
       setUserEmail(session.user.email || '');
 
-      // Tarik semua data inti SEKALI SAJA secara paralel langsung dari Browser -> Supabase
       const [
         { data: profile },
         { data: summaryRows },
@@ -125,6 +160,9 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         jadwalList,
         materiUjian,
         refreshSiswa,
+        getStudentDetail,
+        setStudentDetail,
+        invalidateStudentDetail,
       }}
     >
       {children}
