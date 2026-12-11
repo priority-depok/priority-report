@@ -1,42 +1,37 @@
-import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
+'use client';
+
+import { Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
+import { usePortalData } from '@/components/PortalProvider';
 import { ActionPlanClient } from './ActionPlanClient';
 
-export default async function ActionPlanPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ siswaId?: string }>;
-}) {
-  const { siswaId } = await searchParams;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect('/login');
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, nama, role')
-    .eq('id', user.id)
-    .single();
-
-  const { data: siswaList } = await supabase
-    .from('siswa_list')
-    .select('id, nama, kelas, program, kurikulum')
-    .order('kelas')
-    .order('nama');
+function ActionPlanContent() {
+  const searchParams = useSearchParams();
+  const siswaIdParam = searchParams.get('siswaId');
+  const { ready, userId, userName, userRole, siswaSummary } = usePortalData();
 
   return (
-    <AppShell
-      userName={profile?.nama || user.email || 'Pengguna'}
-      userRole={profile?.role || 'wali_kelas'}
-    >
-      <ActionPlanClient
-        waliId={user.id}
-        initialSiswaId={siswaId ? Number(siswaId) : null}
-        siswaList={siswaList || []}
-      />
+    <AppShell userName={userName} userRole={userRole}>
+      {!ready ? (
+        <div className="paper-card p-8 text-center text-[0.875rem] text-[var(--ink-muted)]">
+          Menyiapkan data Action Plan...
+        </div>
+      ) : (
+        <ActionPlanClient
+          waliId={userId}
+          initialSiswaId={siswaIdParam ? Number(siswaIdParam) : null}
+          siswaList={siswaSummary}
+        />
+      )}
     </AppShell>
+  );
+}
+
+export default function ActionPlanPage() {
+  return (
+    <Suspense fallback={null}>
+      <ActionPlanContent />
+    </Suspense>
   );
 }
