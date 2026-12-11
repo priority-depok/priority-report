@@ -29,19 +29,21 @@ export async function middleware(request: NextRequest) {
     }
   );
 
+    // Sebelumnya: const { data: { user } } = await supabase.auth.getUser();
+  // Ganti menjadi baca sesi lokal (0ms, tanpa network call):
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
 
   const isLoginPage = request.nextUrl.pathname.startsWith('/login');
 
-  if (!user && !isLoginPage) {
+  if (!session && !isLoginPage) {
     const url = request.nextUrl.clone();
     url.pathname = '/login';
     return NextResponse.redirect(url);
   }
 
-  if (user && isLoginPage) {
+  if (session && isLoginPage) {
     const url = request.nextUrl.clone();
     url.pathname = '/';
     return NextResponse.redirect(url);
