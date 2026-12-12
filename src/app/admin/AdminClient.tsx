@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import * as XLSX from 'xlsx';
 import { createClient } from '@/lib/supabase/client';
+import { DataMaintenance } from './DataMaintenance';
 import {
   TABLE_CONFIGS,
   parseSheetForTable,
@@ -21,6 +22,7 @@ import {
   Building2,
   CheckCircle2,
   AlertTriangle,
+  Database,
   Loader2,
   Layers,
 } from 'lucide-react';
@@ -55,7 +57,7 @@ export function AdminClient({
 }) {
   const router = useRouter();
   const supabase = createClient();
-  const [activeTab, setActiveTab] = useState<'assign' | 'import' | 'kampus'>('assign');
+  const [activeTab, setActiveTab] = useState<'assign' | 'import' | 'kampus' | 'maintenance'>('assign');
 
   // --- STATE ASSIGN WALI KELAS ---
   const [siswaList, setSiswaList] = useState<SiswaRow[]>(initialSiswa);
@@ -230,6 +232,7 @@ export function AdminClient({
             { id: 'assign', label: 'Assign Wali Kelas', icon: Users },
             { id: 'import', label: 'Import Excel / CSV', icon: Upload },
             { id: 'kampus', label: 'Daftar Kampus', icon: Building2 },
+            { id: 'maintenance', label: 'PBackup & Reset', icon: Database },
           ].map((t) => {
             const Icon = t.icon;
             return (
@@ -517,6 +520,10 @@ export function AdminClient({
           initialJadwal={initialJadwal}
         />
       )}
+
+      {/* TAB 4: BACKUP & RESET DATA */}
+      {activeTab === 'maintenance' && <DataMaintenance />}
+
     </div>
   );
 }
