@@ -345,7 +345,10 @@ export function parseSheetForTable(
       case 'riwayat_to':
         if (!norm.paket_to) return;
         const paketStr = String(norm.paket_to);
-        const jenis = norm.jenis_to || (paketStr.toUpperCase().includes('SKD') ? 'SKD' : 'UTBK');
+        const upperPaket = paketStr.toUpperCase();
+        const jenis =
+        norm.jenis_to ||
+        (upperPaket.includes('SKD') ? 'SKD' : upperPaket.includes('TKA') ? 'TKA' : 'UTBK');
         cleaned.push({
           id_siswa: parseIntSafe(norm.id_siswa),
           nama: norm.nama || null,

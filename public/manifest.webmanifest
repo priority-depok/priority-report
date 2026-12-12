@@ -1,0 +1,12 @@
+{
+  "name": "Priority Progress & Konsultasi",
+  "short_name": "Priority",
+  "description": "Web app monitoring progress siswa, konsultasi PTN & Sekdin, serta Action Plan.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#F2F5F9",
+  "theme_color": "#F2F5F9"
+}

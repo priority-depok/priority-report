@@ -49,7 +49,7 @@ export function InputProgressModal({
   const [defaultMapel, setDefaultMapel] = useState('');
   const [defaultMateri, setDefaultMateri] = useState('');
   const [defaultPaketTO, setDefaultPaketTO] = useState('');
-  const [defaultJenisTO, setDefaultJenisTO] = useState<'UTBK' | 'SKD' | 'Lainnya'>('UTBK');
+  const [defaultJenisTO, setDefaultJenisTO] = useState<'UTBK' | 'SKD' | 'TKA' | 'Lainnya'>('UTBK');
 
   // Sinkronkan native <dialog>
   useEffect(() => {
@@ -456,6 +456,7 @@ export function InputProgressModal({
                       >
                         <option value="UTBK">UTBK</option>
                         <option value="SKD">SKD</option>
+                        <option value="TKA">TKA</option>
                         <option value="Lainnya">Lainnya</option>
                       </select>
                     </div>
